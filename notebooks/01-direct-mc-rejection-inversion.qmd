@@ -1,0 +1,293 @@
+---
+title: "Monte Carlo Methods — Direct Simulation, Rejection and Inversion Sampling"
+author: "Victoria Arróniz"
+format: pdf
+editor: visual
+---
+
+# Overview
+
+Let $X_1 \sim \mathrm{Binomial}(100, 0.2)$ and $X_2 \sim \mathrm{Binomial}(100, 0.8)$ be independent, and $Y = X_1 + X_2$. Since $Y$ is not Binomial-distributed, its distribution is explored via three Monte Carlo approaches: direct simulation, rejection sampling, and inversion. Each method draws $R = 20{,}000$ samples; `set.seed(2)` ensures reproducibility.
+
+
+# Direct Monte Carlo Simulation
+
+
+\textbf{Use direct Monte Carlo simulation by simulating each $X_1$ and $X_2$ and adding them together to get a sample of $y$. Create a histogram of your samples and report the mean and variance of the samples. Comment on the values you report, with reference to the mean and variance of a Binomial$(200$, $\frac{0.2+0.8}{2})$}
+
+```{r}
+set.seed(2)
+
+# X1~Binomial(100,0.2)
+X1 <- rbinom(20000,100,0.2)
+# X1~Binomial(100,0.8)
+X2 <- rbinom(20000,100,0.8)
+# Y = X1+X2
+Y <- X1+X2
+```
+
+Creating the histogram.
+
+```{r}
+hist(Y,
+     breaks = 30,
+     main   = "Monte Carlo samples of Y = X1 + X2 (R = 20,000)",
+     xlab   = "y",
+     col    = "lightblue",
+     border = "black")
+```
+
+The histogram of Direct Monte Carlo samples is centered around 100.
+
+With $R=20,000$ replications, we obtained a sample mean:
+
+```{r}
+mean(Y)
+```
+
+and a sample variance
+
+```{r}
+var(Y)
+```
+
+both very close to the theoretical values. Recall that if $X \overset{\text{iid}}{\sim} \mathrm{Binomial}(n,\, p)$, then $$\mathbb{E}[X]=np,  \quad\mathrm{var}(X)=np(1-p).$$
+
+Since $Y=X_1+X_2$ with $X_1 \overset{\text{iid}}{\sim}\mathrm{Binomial}(100,\, 0.2)$) and ($X_2 \overset{\text{iid}}{\sim} \mathrm{Binomial}(100,\, 0.8)$,\
+$$\mathbb{E}[Y]=\mathbb{E}[X_1+X_2]=\mathbb{E}[X_1]+\mathbb{E}[X_2]=100\cdot 0.2+100\cdot 0.8=100 $$
+
+$$\mathrm{var}(Y) = \mathrm{var}(X_1+X_2) = \mathrm{var}(X_1)+\mathrm{var}(X_2)-2\cdot \mathrm{cov}(X_1,X_2)=$$ $$= \mathrm{var}(X_1)+\mathrm{var}(X_2) = 100\cdot 0.2\cdot 0.8+100\cdot 0.2\cdot 0.8=32,$$ because $\mathrm{cov}(X_1,X_2)=0$ for independent variables.
+
+By contrast, if we define $Z \overset{\text{iid}}{\sim} \mathrm{Binomial}(200,\, \frac{0.2+0.8}{2})=\mathrm{Binomial}(n=200,\, p=1/2)$ then $$\mathbb{E}[Z]=200\cdot \frac{1}{2}=100 \quad \mathrm{and}\quad \mathrm{var}(Z)=200\cdot \frac{1}{2}\cdot\frac{1}{2}=50.$$
+
+Although $Y$ and $Z$ share the same mean 100, their variances differ $\mathrm{var}(Y)=32\neq 50=\mathrm{var}(Z)$. The reason is that in $Y$ the 200 trials do not share a common success probability (100 have $p=0.2$ and 100 have $p=0.8$), which reduces variability compared to a $\mathrm{Binomial}(200,0.5)$ where all trials use the same $p=0.5$.
+
+# Rejection Algorithm
+
+\textbf{For the remaining tasks, you will need to be able to calculate the probability of any value of $y$. Based on the hint at the end, this can be done using a for loop:}
+
+```{r}
+P1 = function(y){
+  a = 0
+  for(x1 in 0:y){
+    # possible values x1 can take for this value of y. Then x2=y-x1
+    a = a+dbinom(x1,n,p[1])*dbinom(y-x1,n,p[2]) 
+    }
+  return(a)
+}
+```
+
+\textbf{Or you can use this line which is more efficient:}
+
+```{r}
+P=function (y) sum(dbinom((0:y),n,p[1])*dbinom(y-(0:y),n,p[2]))
+```
+
+\textbf{that can take a vector of $y$ values and calculate $P(y)$ for each one:}
+
+```{r}
+f=Vectorize(P)
+```
+
+\textbf{We can build a rejection algorithm with a discrete uniform proposal between 0 and 200 (as that is the range of $y$ ) as follow:}
+
+```{r}
+unif_rej=function(R, p) {
+  seq.y=0:(2*n) # all 2n+1 possible values y can take
+  h=1/(2*n+1) # discrete uniform proposal, h(y)=1/(2n+1)
+  # find the highest value f(y)/h(y) can take
+  M=max(sapply(seq.y,f)/h) # check across all possible values of y
+  y.prop=sample(seq.y, R, replace=TRUE)
+  u=runif(R,0,1)
+  accept=u < sapply(y.prop, f)/(M*h)
+  y=y.prop[accept]
+  return(list(y=y,rate=mean(accept),M=M)) # accepted values only
+  } 
+```
+
+
+\textbf{Now adapt the above rejection algorithm to instead use a Binomial proposal with size=200 and prob=0.5. Create a histogram of your samples and report the mean and variance of the samples and comment on the values you report. What is the acceptance rate you get and how does it compare to the theoretical rate? Is it more efficient than the uniform sampler? Why? Perform a Kolmogorov-Smirnov test to compare the empirical distribution of these samples with the ones obtained using the first method above.}
+
+Adapting the rejection algorithm with discrete uniform proposal to instead using a Binomial proposal.
+
+```{r}
+bin_rej = function(R, p) {
+  seq.y = 0:(2*n)                      # all 2n+1 possible values y can take
+  h = function(y) dbinom(y, 2*n, 0.5)  # binomial proposal pmf q(y)
+  # find the highest value f(y)/h(y) can take
+  M = max(sapply(seq.y,f)/h(seq.y) )   # check across all possible y
+  y.prop = rbinom(R, size = 2*n, prob = 0.5)
+  u = runif(R,0,1)
+  accept = u < sapply(y.prop, f)/(M * h(y.prop))
+  y = y.prop[accept]
+  return(list(y=y,rate=mean(accept),M=M))  # accepted values only
+}
+```
+
+Creating the histogram for $Y$.
+
+```{r}
+set.seed(2)
+
+n <- 100
+R <- 20000
+p <- c(0.2,0.8)
+
+B_rej <- bin_rej(20000,c(0.2,0.8))
+
+hist(B_rej$y,
+     breaks = 30,
+     main   = "Rejection Algorithm Binomial(200,0.5) (R = 20,000)",
+     xlab   = "y",
+     col    = "lightgreen",
+     border = "black")
+```
+
+The Rejection sampler with $\mathrm{Binomial}(200,\, 0.5)$ histogram is centered near 100.
+
+With $R=20,000$ replications, we obtained a sample mean:
+
+```{r}
+mean(B_rej$y)
+```
+
+and a sample variance:
+
+```{r}
+var(B_rej$y)
+```
+
+As in the previous example, both statistics are very close to the theoretical values.
+
+The acceptance rate is:
+
+```{r}
+Acceptance_rate_binomial <- B_rej$rate
+print(Acceptance_rate_binomial)
+```
+
+A rate that is very close to the theoretical one: $P(Accept)=\frac{1}{M}$
+
+```{r}
+T_Acceptance_rate_binomial <- 1/B_rej$M
+print(T_Acceptance_rate_binomial)
+```
+
+This is considerably greater than the rate obtained using the discrete uniform proposal:
+
+```{r}
+set.seed(2)
+
+U_rej <- unif_rej(20000,c(0.2,0.8))
+Acceptance_rate_uniform <- U_rej$rate
+print(Acceptance_rate_uniform)
+```
+
+This is expected because the uniform proposal is very dissimilar to the target pmf, which is sharply peaked around 100, whereas the binomial proposal closely matches the target’s location and shape.
+
+Let's perform a Kolmogorov-Smirnov test to compare the empirical distribution of these samples with the ones obtained using the direct Monte Carlo simulation.
+
+```{r}
+#| warning: false
+set.seed(2)
+
+ks_Direct_Binomial <- ks.test(Y, B_rej$y, simulate.p.value=TRUE)
+ks_Direct_Uniform <- ks.test(Y, U_rej$y, simulate.p.value=TRUE) 
+ks_Binomial_Uniform <- ks.test(B_rej$y, U_rej$y, simulate.p.value=TRUE)
+```
+
+```{r}
+print(ks_Direct_Binomial)
+```
+
+```{r}
+print(ks_Direct_Uniform)
+```
+
+```{r}
+print(ks_Binomial_Uniform)
+```
+
+Across all three two-sample Kolmogorov–Smirnov tests, the test statistics are small and the p-values are all \> 0.05. We therefore fail to reject the null hypothesis in every case. The only practical difference is efficiency: the Binomial(200, 0.5) proposal achieves a much higher acceptance rate than the discrete uniform proposal.
+
+# Inversion Sampling
+
+
+\textbf{Now sample from 𝑓𝑌 using the method of inversion. You will need to construct a table for the cumulative probability function for each value 𝑦 = 0, 1, … , 200. Create a histogram of your samples and report the mean and variance of the samples and comment on the values you report. Do you need to consider the acceptance rate here? Perform a Kolmogorov-Smirnov test to compare the empirical distribution of these samples with the ones obtained using the first method above.}
+
+Creating the function inv_sample to sample from $f_Y$ using the method of inversion.
+
+```{r}
+inv_sampler <- function(R, p) {
+  seq.y = 0:(2*n)                # all 2n+1 possible values y can take
+  fy_1 = sapply(seq.y, f)        # pmf 
+  fy = fy_1/sum(fy_1)            # normalize pmf
+  FY = cumsum(fy)                # CDF
+  u = runif(R,0,1)
+  y = seq.y[ findInterval(u, vec = c(0, FY)) ]  # Map uniforms u to discrete 
+  # Y via inverse CDF (pick y such that F_Y(y-1) < u <= F_Y(y))
+  list(y = y, fy = fy, FY = FY)
+}
+```
+
+Creating the histogram for $Y$.
+
+```{r}
+set.seed(2)
+
+n <- 100
+R <- 20000
+p <- c(0.2,0.8)
+
+I_bin <- inv_sampler(20000,c(0.2,0.8))
+
+hist(I_bin$y,
+     breaks = 30,
+     main   = "Sample using method of inversion (R = 20,000)",
+     xlab   = "y",
+     col    = "orange",
+     border = "black")
+```
+
+The inversion sample’s histogram is centered around 100.
+
+With $R=20,000$ replications, we obtained the following sample mean:
+
+```{r}
+mean(I_bin$y)
+```
+
+and sample variance:
+
+```{r}
+var(I_bin$y)
+```
+
+As in the previous example, both statistics are very close to the theoretical values.
+
+Regarding the acceptance rate: it is not relevant here. Under inversion, every draw is accepted by construction (acceptance rate = 1).
+
+Let’s perform a Kolmogorov–Smirnov test to compare the empirical distribution of these samples with those obtained using the first method above.
+
+```{r}
+#| warning: false
+set.seed(2)
+
+ks_Invers_Binomial <- ks.test(I_bin$y, B_rej$y, simulate.p.value=TRUE)
+ks_Invers_Uniform <- ks.test(I_bin$y, U_rej$y, simulate.p.value=TRUE) 
+ks_Invers_Direct <- ks.test(I_bin$y, Y, simulate.p.value=TRUE)
+```
+
+```{r}
+print(ks_Invers_Binomial)
+```
+
+```{r}
+print(ks_Invers_Uniform)
+```
+
+```{r}
+print(ks_Invers_Direct)
+```
+
+All p-values are comfortably above 0.05, so we cannot reject the null in every comparison: the inversion samples are statistically indistinguishable from the samples produced by the binomial-proposal rejection sampler, the uniform-proposal rejection sampler, and the direct method. The slightly smaller p-value for Inversion vs Binomial is still non-significant.

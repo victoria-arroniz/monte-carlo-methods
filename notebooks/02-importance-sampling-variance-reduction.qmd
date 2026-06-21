@@ -1,0 +1,303 @@
+---
+title: "Monte Carlo Integration — Importance Sampling and Variance Reduction"
+format: pdf
+editor: visual
+author: "Victoria Arróniz"
+---
+
+# Overview
+
+The basic reproductive rate $R_0$ models disease spread: on dry days $R_0 = x$, on wet days $R_0 = \exp(\epsilon + x)$, with $z=1$ (dry) and $z=0$ (wet):
+
+$$R_0 = zx + (1-z)\exp(\epsilon + x)$$
+
+where $x \sim \mathrm{Beta}(3,1)$ and $z \sim \mathrm{Bernoulli}(p)$ are independent. The analysis estimates $\mathbb{E}[R_0]$ analytically and via direct MC, importance sampling, and control variates, comparing variance reduction across methods.
+
+# Analytical Derivations
+
+## Expected Value of R0
+
+**Show that the expected value of** $R0$ **is given by:**
+
+$$
+\mathbb{E}[R0] = 3\left(\frac{p}{4}+(1-p)exp(\epsilon +1)-2exp(\epsilon))\right)
+$$
+
+**HINT: You will need to sum over** $z=\{0,1\}$ **and integrate over** $x$ **from** $0$ **to** $1$**. Note that** $P(X=x)=\frac{x^{3-1}(1-x)^{1-1}}{B(3,1)}$ **we have that** $P(X=x)=3x^2$**. Also,** $f_Z(z)=p^z(1-p)^{1-z}$ **which means that** $f_z(1)=p$ **and** $f_z(0)=1-p$**.**
+
+Since $R0$ depends jointly on two random variables, we write its expectation as the joint integral over their support:
+
+$$
+\mathbb{E}[R0]=\sum_{z=0}^1\int_0^1 \left(zx+(1-z)exp(\epsilon +x)\right)f_X(x)f_Z(z)dx 
+$$
+
+where $f_Z(z)=p^z(1-p)^{1-z}$ and $f_X(x)=3x^2$.
+
+Hence,
+
+\begin{align*}
+\mathbb{E}[R_0]
+&= \sum_{z=0}^1 \int_0^1 \bigl( z x + (1-z)\exp(\epsilon + x) \bigr) f_X(x) f_Z(z)\, dx \\[6pt]
+&= \sum_{z=0}^1 f_Z(z) \left( \int_0^1 \bigl( z x + (1-z)\exp(\epsilon + x) \bigr) f_X(x)\, dx \right) \\[6pt]
+&= \sum_{z=0}^1 f_Z(z) \left( \int_0^1 \bigl( z x + (1-z)\exp(\epsilon + x) \bigr) 3x^2 \, dx \right) \\[6pt]
+&= \sum_{z=0}^1 f_Z(z) \left[ \frac{3 z x^4}{4} - 3(z-1)\bigl(x^2 - 2x + 2\bigr)\exp(x+\epsilon) \right]_0^1 \\[6pt]
+&= \sum_{z=0}^1 f_Z(z) \left( \frac{3z}{4} - 3(z-1)\exp(\epsilon+1) + 6(z-1)\exp(\epsilon) \right) \\[6pt]
+&= \sum_{z=0}^1 p^z(1-p)^{1-z}\left( \frac{3z}{4} - 3(z-1)\exp(\epsilon+1) + 6(z-1)\exp(\epsilon) \right) \\[6pt]
+&= (1-p)\bigl(3\exp(\epsilon+1) - 6\exp(\epsilon)\bigr) + \frac{3p}{4} \\[6pt]
+&= 3\left[ \frac{p}{4} + (1-p)\bigl(\exp(\epsilon+1) - 2\exp(\epsilon)\bigr) \right].
+\end{align*}
+
+For the given parameters $\varepsilon = 3.5$ and $p=0.97$,
+
+$$
+\mathbb{E}[R0]\approx 2.86826
+$$
+
+This theoretical value serves as a reference point for the Monte Carlo estimators computed in the following exercises.\
+
+As the number of simulations increases, the Monte Carlo estimator (tracked through the function \textcolor{black}{\texttt{track\_estimate}}) should gradually converge toward this analytical expectation.
+
+# Direct Monte Carlo Estimation
+
+## Direct Monte Carlo Estimator
+
+**Write a simple Monte Carlo algorithm to sample** $1,000$ **values of** $R0$ **when** $\epsilon = 3.5$ **and** $p=0.97$**. Make a plot using** \textcolor{purple}{\texttt{track\_estimate}} **of the Monte Carlo estimate of** $\mathbb{E}[R0]\approx \hat\theta_n=\frac{1}{n}\sum_{i=1}^nR0_i$ **versus number of Monte Carlo samples from** $n=1$ **to** $1,000$ **and comment on what you see when you run the algorithm a few times with different random seeds.**
+
+First, we recall the \textcolor{black}{\texttt{track\_estimate}} function presented in Section 5 of the notes.
+
+This function allows us to track the running Monte Carlo estimate of a given quantity together with its approximate confidence intervals, as the sample size increases.
+
+```{r}
+# code to plot the Monte Carlo estimate and standard errors as a function
+# of sample size based on n samples
+track_estimate=function(samps,col="black", title=''){
+    R=length(samps)
+    est=cumsum(samps)/1:R # running sample mean
+    err=sqrt(cumsum((samps-est)^2))/1:R # running s.e.
+    plot(est,t='l',ylim=c(min(est-2*err),max(est+2*err)))
+    lines(est-1.96*err,col=col,lty=2)
+    lines(est+1.96*err,col=col,lty=2);
+}
+```
+
+We now define the function that simulates samples of $R0$​ according to the model:
+
+$$
+R0=zx+(1-z)exp(\epsilon +x)
+$$
+
+where $x\sim\text{Beta}(3,1)$ and $z\sim \text{Bernoulli}(p)$,
+
+```{r}
+R0_function= function(n,p,e){
+  # n -> number of samples
+  # p -> probability of the binomial
+  # e -> epsilon 
+  x = rbeta(n,3,1)   # generate 1000 random beta(3,1)
+  z = rbinom(n,1,p)  # generate 1000 random binomial(1,p=0.97)
+  R0 = z*x+(1-z)*exp(e+x) # compute the model
+  return(R0)
+}
+```
+
+Throughout this exercise we use three different seeds: 2, 3, and 2323, in order to explore how the random initialization affects the convergence path of the Monte Carlo estimator
+
+```{r}
+set.seed(2) # Set seed for reproducibility 
+R0_seed2 = R0_function(n=1000, p=0.97, e=3.5)
+track_estimate(R0_seed2, col='darkblue') # Apply trak_estimate
+# E[R0]≈ 2.86826
+E_R0 = 3*0.97/4 + 3*(1-0.97)*(exp(3.5+1)-2*exp(3.5))
+abline(h = E_R0, lty=3, col='darkgrey')  
+```
+
+```{r}
+set.seed(3) 
+R0_seed3 = R0_function(n=1000, p=0.97, e=3.5)
+track_estimate(R0_seed3, col='blue')
+# E[R0]≈ 2.86826
+abline(h = E_R0, lty=3, col='darkgrey')  
+```
+
+```{r}
+set.seed(2323) 
+R0_seed2323 = R0_function(n=1000, p=0.97, e=3.5)
+track_estimate(R0_seed2323, col='lightblue') # Apply trak_estimate
+# E[R0]≈ 2.86826
+abline(h = E_R0, lty=3, col='darkgrey')     
+```
+
+Running the algorithm with three different random seeds (2, 3 and 2323) shows a consistent overall trend but clear differences in stability.
+
+For seed = 2, the running mean stabilizes rapidly around the theoretical value ($\mathbb{E}[R0]\approx 2.86826$), with narrow confidence bands and only minor fluctuations.
+
+In contrast, seeds = 3 and 2323, display wider oscillations and slower convergence. In these plots we can observe temporary jumps in the running mean, widening the confidence bands and highlighting the high variance of the Monte Carlo estimator.
+
+However, by n=1000, all trajectories lie close to the target value, confirming that the estimator is unbiased but revealing that the estimator’s variance remains high.
+
+# Importance Sampling
+
+## Importance Sampling Estimator
+
+**Write an importance sampler to reduce the variance of your Monte Carlo algorithm.**
+
+**HINT: you should select a** $g_x(x)$ **and a** $g_z(z)$ **such that higher** $x$ **are sampled and more values of** $z=0$ **The importance weights are then:**
+
+$$
+w(x,z)=\frac{f_x(x)f_z(z)}{g_x(x)g_z(z)}
+$$
+
+**with** $R0$ **constructed as before from** $x$ **and** $z$ **random variates. Here we are using the fact that** $f_R(R0,x,z)=f_x(x)f_z(z).$[^1]
+
+[^1]: **To verify that this is correct, you sum over the two values** $z$ can take and integrate over $x$ from $0$ to $1$.
+
+    $$
+    f_R(R0)=\sum_z\int_x\mathscr{I}_{zx+(1-z)exp(\epsilon +x)=R=}f_x(x)f_z(z)dx
+    $$
+
+    When $z=1\Rightarrow R0=x$ and when $z=0\Rightarrow R0=exp(\epsilon +x)\Rightarrow x=\text{log}(R0)-\epsilon$. Note that the indicator then reduces the integral over $x$ to a point mass at $x=R0$ when $z=1$ and at $x=\text{log}(R0)-\epsilon$ when $z=0$. The resulting density of $R0$ is therefore:
+
+    $$
+    f_R(R0)=pf_x(R0)+(1-p)\frac{f_x(\text{log}(R0)-\epsilon)}{R0}
+    $$
+
+    where the division by $R0$ is due to the change of variable from $R0$ to $x$.If we calculate weights as suggested, this is equivalent to the ratio $f_R(R0)/g_R(R0)$ where $g_R(R0)$ is as above but replacing $f_x$ with $g_x$ and $p$ with $q$ as the $1/R0$ terms will cancel.
+
+**Write a simple Monte Carlo algorithm to sample** $1,000$ **values of** $R0$ **when** $\epsilon = 3.5$ **and** $p=0.97$**. Make a plot using track_estimate of the Monte Carlo estimate of** $\mathbb{E}[R0]\approx \hat\theta_n=\frac{1}{n}\sum_{i=1}^nR0_i$ **versus number of Monte Carlo samples from** $n=1$ **to** $1,000$ **and comment on what you see when you run the algorithm a few times with different random seeds.**
+
+**HINT: try using** $b=3/4$ **for the second Beta parameter and** $q=1/2$ **for the probability of a dry day. This focuses far more sampling on the important values of 𝑅0 i.e. when** $x\simeq 1$ **and** $z\simeq 0$ **more often.**
+
+With the purpose of reducing the variance of our Monte Carlo simulation, we now implement an importance sample algorithm.
+
+```{r}
+importance_sampling_R0 = function(n,p,e,a,b,q){
+
+  x = rbeta(n,a,b)              # sample from proposal g_X = Beta(a, b)
+  fx = function(x) 3*x^2        # target f_x = Beta(3,1)
+  gx = function(x) dbeta(x,a,b) # proposal g_x =Beta(a,b)
+
+  z = rbinom(n,1,q) # sample from proposal g_Z = Bernoulli(q)
+  fz = function(z) p^z*(1-p)^(1-z)  # target f_z = Bernoulli(p)
+  gz = function(z) q^z*(1-q)^(1-z)  # proposal g_z = Bernoulli(q)
+  
+  wxz = function (x,z) fx(x)*fz(z)/(gx(x)*gz(z)) # importance weights
+  
+  R0 = z*x+(1-z)*exp(e+x) # model
+  
+  return(wxz(x,z)*R0)
+}
+```
+
+In this case, we will use the following proposal distributions: $$
+X\sim \text{Beta}(a=3,b=3/4), \qquad Z\sim \text{Bernoulli(q=1/2)}.
+$$
+
+We simulate the algorithm for three different random seeds: 2, 3, and 2323.
+
+```{r}
+set.seed(2)
+is_R0_seed2 <- importance_sampling_R0(n=1000, p=0.97, e=3.5, a=3, b=3/4, q=1/2)
+track_estimate(is_R0_seed2, col = 'coral')
+# E[R0]≈ 2.86826
+abline(h = E_R0, lty=3, col='darkgrey')    
+```
+
+```{r}
+set.seed(3)
+is_R0_seed3 <- importance_sampling_R0(n=1000, p=0.97, e=3.5, a=3, b=3/4, q=1/2)
+track_estimate(is_R0_seed3, col = 'orange')
+# E[R0]≈ 2.86826
+abline(h = E_R0, lty=3, col='darkgrey')    
+```
+
+```{r}
+set.seed(2323)
+is_R0_seed2323 <- importance_sampling_R0(n=1000, p=0.97, e=3.5, a=3, b=3/4, q=1/2)
+track_estimate(is_R0_seed2323, col = 'red')
+# E[R0]≈ 2.86826
+abline(h = E_R0, lty=3, col='darkgrey')  
+```
+
+In all three runs, the running mean stabilizes rapidly around the theoretical value $\mathbb{E}[R_0] \approx 2.8683$, with much narrower confidence bands than in the simple Monte Carlo method.
+
+Unlike in the previous exercise, there are no large jumps oscillations, since the proposal distributions $X \sim \text{Beta}(a=3, b=3/4)$ and $Z \sim \text{Bernoulli}(q =1/2)$ effectively oversample the regions that contribute most to the expectation.
+
+Although small random fluctuations remain, all three trajectories converge smoothly and closely overlap, indicating that Importance Sampling significantly reduces the estimator’s variance while maintaining unbiasedness.
+
+# Control Variates
+
+**Now adapt your first Monte Carlo sampler (the one without importance sampling) to include control variates. You should include two such control variates, one for** $x$ **and one for** $z$**:**
+
+$$
+h_x(x)=x-\frac{3}{4},\qquad
+h_z(z)=z-p
+$$
+
+**The reason for these choices is that** $R0(x,z)$ **will be correlated with both of them and they have means of zero (since** $\mathbb{E[x]}=\frac{3}{3+1}$ **i.e. the mean of a Beta random variable and** $\mathbb{E}[z]=p$**). Your function should use a pilot sample of length** $\frac{n}{10}$ **to estimate the optimal values of** $\beta_x$**and** $\beta_z$ **to use in the Monte Carlo estimator for** $R0(x,z)$ **given by:**
+
+$$
+\frac{1}{n}\sum_{i=1}^n(R0(x,y)-\beta_xh_x(x)-\beta_zh_z(z)).
+$$
+
+**Again plot using** \textcolor{purple}{\texttt{track\_estimate}} **and report what you find.\
+\
+**We now adapt the basic Monte Carlo estimator by introducing two control variates in order to reduce the variance of the simulation.
+
+```{r}
+control_variates_R0 = function(n,p, e) {
+  x.pilot = rbeta(n/10, 3, 1)   # 10% budget (X~Beta(3,1))
+  z.pilot = rbinom(n/10, 1, p)  # 10% budget (Z~Bernouilli(p))
+
+  hx = function(x) x - 3/4     # E[X]=3/4 for Beta(3,1)  => E[hx]=0
+  hz = function(z) z - p       # E[Z]=p for Bernoulli(p) => E[hz]=0
+  
+  R0 = function(x, z) z*x + (1 - z)*exp(e + x)   # model
+
+  # estimate control-variate coefficients
+  betas = lm(R0(x.pilot, z.pilot) ~ 0 + hx(x.pilot) + hz(z.pilot))$coef
+
+  # sample of size n from the target distribution
+  x = rbeta(n, 3, 1)
+  z = rbinom(n, 1, p)
+  
+  # control-variates adjustment using the estimated betas
+  samples = R0(x, z) - betas[1]*hx(x) - betas[2]*hz(z)
+
+  return(samples)
+}
+
+```
+
+For each run, we use a pilot sample equal to 10% of the total budget to estimate the control–variate coefficients by ordinary least squares, and then generate $n=1000$ samples from the target distribution. We repeat the experiment for three different seeds: 2, 3, and 2323.
+
+The resulting running estimates are shown in the plots below.
+
+```{r}
+set.seed(2)
+cv_R0_seed2 = control_variates_R0(n=10000, p=0.97, e=3.5)
+track_estimate(cv_R0_seed2, col="darkgreen")
+# E[R0]≈ 2.86826
+abline(h = E_R0, lty=3, col='darkgrey')  
+```
+
+```{r}
+set.seed(3)
+cv_R0_seed3 = control_variates_R0(n=10000, p=0.97, e=3.5)
+track_estimate(cv_R0_seed3, col="green")
+# E[R0]≈ 2.86826
+abline(h = E_R0, lty=3, col='darkgrey')  
+```
+
+```{r}
+set.seed(2323)
+cv_R0_seed2323 = control_variates_R0(n=10000, p=0.97, e=3.5)
+track_estimate(cv_R0_seed2323, col="lightgreen")
+# E[R0]≈ 2.86826
+abline(h = E_R0, lty=3, col='darkgrey')  
+```
+
+For all three random seeds (2, 3, and 2323), the running mean of the control variate estimator stabilizes very rapidly around the theoretical value.
+
+After only a few hundred iterations, the estimates converge smoothly, and the 95% confidence bands are significantly narrower than those from the simple Monte Carlo method.
+
+There are no large jumps or oscillations: the trajectories are smooth, nearly overlapping across different seeds, and remain close to the theoretical mean throughout.
